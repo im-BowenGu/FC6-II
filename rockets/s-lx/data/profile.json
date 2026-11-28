@@ -1,0 +1,150 @@
+{
+  "name": "s-lx",
+  "description": "UKROC 2027 S-LX: F32, 229 m target, autonomous fin guidance",
+  "motor": {
+    "name": "AeroTech F32",
+    "diameter_mm": 24,
+    "impulse_ns": 56.9,
+    "propellant_g": 64.0,
+    "delay_s": 4,
+    "digest": "337c2384aa7c96644eed28153bd00ac8",
+    "thrust_n": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.1005,
+        57.262
+      ],
+      [
+        0.2005,
+        50.858
+      ],
+      [
+        0.3047,
+        47.524
+      ],
+      [
+        0.395,
+        45.417
+      ],
+      [
+        0.5039,
+        42.849
+      ],
+      [
+        0.5971,
+        41.615
+      ],
+      [
+        0.802,
+        38.302
+      ],
+      [
+        0.9982,
+        35.008
+      ],
+      [
+        1.204,
+        30.703
+      ],
+      [
+        1.3969,
+        20.444
+      ],
+      [
+        1.495,
+        11.795
+      ],
+      [
+        1.597,
+        5.581
+      ],
+      [
+        1.696,
+        2.237
+      ],
+      [
+        1.796,
+        0.484
+      ],
+      [
+        1.826,
+        0.03
+      ],
+      [
+        2.0023,
+        0.0
+      ]
+    ],
+    "mass_full_kg": 0.636295,
+    "mass_empty_kg": 0.571295
+  },
+  "airframe": {
+    "body_diameter_m": 0.076,
+    "reference_area_m2": 0.004536,
+    "target_apogee_m": 229.0,
+    "target_tolerance_m": 5.0,
+    "max_fin_deg": 15.0,
+    "duration_min_s": 34.0,
+    "duration_max_s": 37.0
+  },
+  "aero": {
+    "q_ref_pa": 414.05,
+    "rho_ref_kgm3": 1.225,
+    "cd0": 1.01068,
+    "kd": 0.8438748125000001,
+    "linear": {
+      "Ty": [
+        0.009723359983766415,
+        5.03699945141828e-05,
+        -0.0006608899985313556
+      ],
+      "Tz": [
+        0.00047787999396120594,
+        0.009436189984007528,
+        -0.0004182099990706444
+      ],
+      "Tx": [
+        7.646999985392223e-05,
+        3.3529999901633324e-05,
+        -0.0037600999916442223
+      ]
+    },
+    "samples": "aero.csv",
+    "source": "Taichi/CUDA fin sweep, calibrated to the frozen lookup",
+    "effective_cd0": 0.41361
+  },
+  "guidance": {
+    "loop_hz": 100,
+    "boost_tilt_deg": 1.9,
+    "k_alt": 0.01,
+    "k_apogee": 0.2,
+    "apogee_drag_g": 1.55,
+    "max_tilt_deg": 4.0,
+    "no_radio": true,
+    "no_gps": true,
+    "no_pyro": true,
+    "no_ground_control": true
+  },
+  "c_backend": {
+    "core": "slx",
+    "include": "../include",
+    "sources": [
+      "../src/slx_aero.c",
+      "../src/slx_profile.c"
+    ]
+  },
+  "simulate_backend": {
+    "kind": "sdk-in-process-rust-c-ffi",
+    "core": "../src/slx_profile.c",
+    "note": "HIL Verilator bench removed; the SDK drives slx_guidance_tick directly at 100 Hz"
+  },
+  "recovery": {
+    "type": "parachute",
+    "cd_a_m2": 0.15,
+    "eject_s": 6.62
+  },
+  "notes": "effective_cd0 is calibrated so the reduced-order model reproduces the committed OpenRocket F32 reference apogee (239.56 m); CFD cd0/kd remain the fin-state sweep coefficients, not absolute vehicle drag."
+}

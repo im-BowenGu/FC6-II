@@ -65,6 +65,11 @@ ARMM0DIRS=\
 AVRDIRS=\
 	micropeak microkite microsplash
 
+# Additive rocket-profile target: only built when explicitly selected.
+ifeq ($(strip $(ROCKET)),s-lx)
+ARMM3DIRS += s-lx-bluepill-f103 s-lx-bluepill-f103/flash-loader
+endif
+
 SUBDIRS=draw test
 
 ifeq ($(strip $(HAVE_ARM_M3_CC)),yes)

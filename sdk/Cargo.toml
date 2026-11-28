@@ -1,0 +1,16 @@
+[package]
+name = "rocket-profile-sdk"
+version = "0.1.0"
+edition = "2021"
+description = "FC6-II per-rocket profile SDK: aero data, Rust/C interop and trajectory prediction"
+
+[lib]
+name = "rocket_profile_sdk"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rocket-profile"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 2

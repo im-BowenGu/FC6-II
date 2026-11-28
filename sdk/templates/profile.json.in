@@ -1,0 +1,53 @@
+{
+  "name": "ROCKET_NAME",
+  "description": "Fill in: motor, target and provenance",
+  "motor": {
+    "name": "MOTOR_NAME",
+    "diameter_mm": 24,
+    "impulse_ns": 0.0,
+    "propellant_g": 0.0,
+    "delay_s": 0,
+    "digest": "",
+    "thrust_n": [[0.0, 0.0], [0.1, 0.0]],
+    "mass_full_kg": 0.0,
+    "mass_empty_kg": 0.0
+  },
+  "airframe": {
+    "body_diameter_m": 0.0,
+    "reference_area_m2": 0.0,
+    "target_apogee_m": 0.0,
+    "target_tolerance_m": 5.0,
+    "max_fin_deg": 15.0,
+    "duration_min_s": 0.0,
+    "duration_max_s": 0.0
+  },
+  "aero": {
+    "q_ref_pa": 414.05,
+    "rho_ref_kgm3": 1.225,
+    "cd0": 0.0,
+    "kd": 0.0,
+    "linear": {
+      "Ty": [0.0, 0.0, 0.0],
+      "Tz": [0.0, 0.0, 0.0],
+      "Tx": [0.0, 0.0, 0.0]
+    },
+    "samples": "aero.csv",
+    "source": "fill in CFD sweep provenance",
+    "effective_cd0": 0.0
+  },
+  "guidance": {
+    "loop_hz": 100,
+    "boost_tilt_deg": 0.0,
+    "k_alt": 0.0,
+    "k_apogee": 0.0,
+    "apogee_drag_g": 0.0,
+    "max_tilt_deg": 0.0,
+    "no_radio": true,
+    "no_gps": true,
+    "no_pyro": true,
+    "no_ground_control": true
+  },
+  "recovery": {"type": "parachute", "cd_a_m2": 0.0, "eject_s": 0.0},
+  "c_backend": {"core": "none", "include": "", "sources": []},
+  "simulate_backend": {"kind": "sdk-in-process-rust-c-ffi", "core": "fill in"}
+}

@@ -1,0 +1,2 @@
+label,fin0_deg,fin1_deg,fin2_deg,fin3_deg,pitch_deg,yaw_deg,roll_deg,Ty_Nm,Tz_Nm,Tx_Nm,Cd,dCd
+neutral,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.00000000,0.00000000,0.00000000,0.00000000,0.00000000

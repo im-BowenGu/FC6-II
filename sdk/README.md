@@ -1,0 +1,98 @@
+# FC6-II profile SDK
+
+One repo, three rockets. This top-level tool owns the **whole profile
+lifecycle**: create a complete profile from a mesh, fit its aerodynamic data
+with a CFD sweep, tune it, verify it, and run the real flight C core closed
+loop. It is deliberately separate from simulation tooling and from the deleted
+HIL bench.
+
+No STLs, OpenRocket projects, CFD meshes or flight simulators are versioned
+here. Only compact text data lives in `rockets/<name>/data/`.
+
+## What is here
+
+| Path | Purpose |
+|---|---|
+| `src/lib.rs` | profile/aero loaders, reduced-order 100 Hz model |
+| `src/ffi.rs` | Rust ↔ C structs and declarations for the untouched flight core |
+| `src/json.rs` | dependency-free JSON reader and writer (no crates.io access) |
+| `src/stl.rs` | binary/ASCII STL reader: bounds, volume, triangle count |
+| `src/surfaces.rs` | movable-surface schema, attachment/axis/range, CFD states |
+| `src/create.rs` | full profile scaffold, simulator config, CFD hook, lookup import |
+| `src/simulate.rs` | closed-loop C-core simulation with actuator/plant/sensor frames |
+| `src/main.rs` | `rocket-profile` CLI |
+| `templates/` | starting points for profile data and surface descriptions |
+| `tests/sdk.rs` | SDK checks against S-LX data and the new commands |
+
+## Commands
+
+```sh
+make -C sdk test                              # gcc C tests + cargo Rust tests
+make -C sdk validate                          # manifest, rails and aero table
+make -C sdk predict FIN=0                     # neutral apogee (~239.56 m)
+make -C sdk solve OUT=build/traj.csv          # fin angle that hits 229 m
+make -C sdk simulate                          # closed-loop C core + telemetry
+make -C sdk create CREATE_NAME=newrocket \
+      STL=/path/to/rocket.stl \
+      SURFACES=/path/to/surfaces.json
+```
+
+`simulate` writes `build/simulate.csv` (the flight CSV schema) and
+`build/simulate.events.jsonl` (state changes, apogee, ejection). Override with
+`SIM_OUT`, `EVENTS` and `SIM_ARGS` (for example `SIM_ARGS="--tilt 5 --wind 3"`).
+
+`create` needs a GPU/ Taichi for the automatic CFD sweep. Without it, run
+`CREATE_FLAGS=--no-cfd` to keep the scaffold, then install Taichi and rerun
+with `--force`. The command fails with the `make cfd-record` output if the
+sweep cannot run; it never silently writes an unverified lookup.
+
+## Creating a profile
+
+A surface description is JSON. `_m` and `_mm` suffixes are both accepted:
+
+```json
+{
+  "surfaces": [
+    {
+      "name": "fin", "kind": "fin", "count": 4,
+      "attachment_m": [0.80, 0.038, 0.0], "span_axis": [0, 1, 0],
+      "deflection_range_deg": [-15, 15],
+      "chord_m": 0.075, "span_m": 0.10, "thickness_m": 0.004
+    }
+  ]
+}
+```
+
+See `templates/surfaces.json.in` and `templates/surfaces-canard.json.in`.
+Up to four movable channels are swept: a four-fin X-mix, or e.g. two fins plus
+two canards. Each group records its kind, count, first hinge attachment,
+hinge/span axis, deflection range and plate dimensions. `create` derives the
+sweep states from those ranges and writes the same metadata into the
+simulator's `rockets/<name>/config/cfd.json` and `cfd/fin_states.yaml`, so the
+CFD geometry moves the parts the user described rather than anonymous fins.
+
+The STL is a local input: its bounding box, volume and triangle count are
+written into `data/profile.json` under `geometry`, but the mesh is never copied
+or committed. Units default to millimetres (`--units m|cm|in` to override).
+
+The generated C core is plain C99 compiled with **gcc**, parameterised from the
+manifest and containing no radio/GPS/pyro code. Fill in the motor thrust table,
+mass, propellant and digest before using `predict`, `solve` or `simulate` on a
+new profile.
+
+## Why Rust/C interop
+
+The upstream avionics C code is not modified. For S-LX, the SDK compiles
+`rockets/s-lx/src/slx_aero.c` and `slx_profile.c` with **gcc** into
+`build/libslx_c.a`, then Rust calls their stable hardware-independent functions
+through `extern "C"`. For created rockets, their own generated C99 core is used.
+LLVM is present for the Rust side only; clang is not used for C.
+
+## Model limits
+
+`predict`/`solve` are reduced-order sizing tools: vertical 1-DOF flight,
+tabulated thrust, linear mass loss, C-derived fin moments/drag and a parachute
+phase after `eject_s`. `simulate` adds the HIL plant essentials: 10 ms command
+delay, 50 Hz servo latch, 300 °/s slew, 35 ms lag, 20 ms aero response, baro
+and IMU frames, and the real `slx_guidance_tick` state machine. Neither replaces
+ground testing of real sensors, servos and recovery hardware.

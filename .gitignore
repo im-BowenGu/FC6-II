@@ -66,3 +66,11 @@ doc/telemetrum.html
 doc/telemetrum.pdf
 altosui/altos-windows.log
 pdclib-root
+
+# Rocket CAD binaries and OpenRocket projects live outside this repo; the
+# versioned profile data is text only (see rockets/s-lx/data and sdk/).
+*.stl
+*.ork
+sdk/target/
+sdk/build/
+!sdk/Makefile

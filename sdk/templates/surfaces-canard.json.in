@@ -1,0 +1,26 @@
+{
+  "surfaces": [
+    {
+      "name": "fin",
+      "kind": "fin",
+      "count": 2,
+      "attachment_m": [0.80, 0.038, 0.0],
+      "span_axis": [0, 1, 0],
+      "deflection_range_deg": [-15, 15],
+      "chord_m": 0.075,
+      "span_m": 0.10,
+      "thickness_m": 0.004
+    },
+    {
+      "name": "canard",
+      "kind": "canard",
+      "count": 2,
+      "attachment_m": [0.15, 0.033, 0.0],
+      "span_axis": [0, 1, 0],
+      "deflection_range_deg": [-10, 10],
+      "chord_m": 0.045,
+      "span_m": 0.06,
+      "thickness_m": 0.003
+    }
+  ]
+}
