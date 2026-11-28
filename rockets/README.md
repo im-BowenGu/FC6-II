@@ -30,8 +30,14 @@ text data, generates the CFD config in `../FC6-II-simulator/`, runs that repo's
 `make cfd-record`, and imports the fitted lookup into `data/aero.csv`.
 
 ```sh
-make -C sdk create NAME=<name> STL=<model.stl> SURFACES=<surfaces.json>
+make -C sdk create CREATE_NAME=<name> STL=<model.stl> SURFACES=<surfaces.json>
+
+# Or derive geometry, surfaces and motor metadata from an OpenRocket design:
+make -C sdk create CREATE_NAME=<name> ORK=<design.ork> MOVABLE_FINS=auto
 ```
+
+`MOVABLE_FINS=none` keeps all fins fixed (neutral-only aero table, no CFD
+sweep); `all` moves every fin set; names/indices select a subset.
 
 Keep the guidance core free of radio, GNSS, pyro and ground-command code.
 Rule 13 compliance is a per-profile property documented in the profile README.

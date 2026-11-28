@@ -16,6 +16,10 @@ use std::process::Command;
 pub struct Options<'a> {
     pub name: &'a str,
     pub stl: Option<&'a Path>,
+    /// OpenRocket design converted to local STLs by the simulator's CAD tool.
+    pub ork: Option<&'a Path>,
+    /// `all`, `none`, `auto` or a comma-separated list of fin set names/indices.
+    pub movable_fins: &'a str,
     pub surfaces: Option<&'a Path>,
     pub units: &'a str,
     pub workspace: &'a Path,
@@ -101,6 +105,47 @@ fn default_simulator(workspace: &Path) -> PathBuf {
         .join("FC6-II-simulator")
 }
 
+/// Run the simulator's pure-stdlib CAD converter on an OpenRocket design.
+fn convert_ork(
+    simulator: &Path,
+    ork: &Path,
+    out: &Path,
+    units: &str,
+    movable: &str,
+) -> Result<(), String> {
+    let script = simulator.join("shared").join("cad").join("ork_to_stl.py");
+    if !script.is_file() {
+        return Err(format!(
+            "CAD converter not found at {} (expected in FC6-II-simulator/shared/cad)",
+            script.display()
+        ));
+    }
+    let python = std::env::var("PYTHON").unwrap_or_else(|_| "python3".to_string());
+    let output = Command::new(&python)
+        .arg(&script)
+        .arg("--ork")
+        .arg(ork)
+        .arg("--out")
+        .arg(out)
+        .arg("--units")
+        .arg(units)
+        .arg("--movable-fins")
+        .arg(movable)
+        .current_dir(simulator)
+        .output()
+        .map_err(|e| format!("cannot run {python} CAD converter: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            ".ork conversion failed ({}):\n{}{}",
+            python,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    println!("{}", String::from_utf8_lossy(&output.stdout).trim_end());
+    Ok(())
+}
+
 /// Create or refresh a complete profile and its CFD inputs.
 pub fn create(options: &Options<'_>) -> Result<Created, String> {
     let name = options.name;
@@ -130,25 +175,76 @@ pub fn create(options: &Options<'_>) -> Result<Created, String> {
         ));
     }
 
-    let mesh = match options.stl {
-        Some(path) => Some(stl::read(path, options.units)?),
+    if options.ork.is_some() && options.stl.is_some() {
+        return Err("use --ork or --stl, not both".to_string());
+    }
+    if options.ork.is_none() && options.movable_fins != "auto" {
+        return Err("--movable-fins requires --ork".to_string());
+    }
+
+    // An .ork design is converted once into local CAD inputs inside the
+    // simulator profile. Only compact text (components.json) is usable for
+    // versioning; the STL files stay unversioned local artefacts.
+    let cad_dir = simulator_dir.join("rockets").join(name).join("cad");
+    let ork_info = match options.ork {
+        Some(ork) => {
+            convert_ork(&simulator_dir, ork, &cad_dir, options.units, options.movable_fins)?;
+            let raw = fs::read_to_string(cad_dir.join("components.json"))
+                .map_err(|e| format!("cannot read converted CAD manifest: {e}"))?;
+            Some(json::parse(&raw)?)
+        }
+        None => None,
+    };
+
+    let mesh_path = match options.stl {
+        Some(path) => Some(path.to_path_buf()),
+        None if ork_info.is_some() => Some(cad_dir.join("body.stl")),
+        None => None,
+    };
+    let mesh = match mesh_path {
+        Some(path) => Some(stl::read(&path, options.units)?),
         None => None,
     };
     let surfaces = match options.surfaces {
         Some(path) => Surfaces::load(path)?,
-        None => Surfaces::defaults(),
+        None => match &ork_info {
+            Some(doc) => {
+                let surfaces = doc
+                    .get("surfaces")
+                    .ok_or("converted CAD manifest has no 'surfaces'")?;
+                Surfaces::from_json(surfaces)?
+            }
+            None => Surfaces::defaults(),
+        },
     };
     let states = surfaces.states();
-    if states.len() < 4 {
+    if states.len() < 4 && surfaces.channels > 0 {
         return Err("surface configuration produced fewer than 4 CFD states".to_string());
     }
 
-    write_profile(options, &profile_dir, mesh.as_ref(), &surfaces, &states)?;
-    write_simulator(options, &simulator_dir, mesh.as_ref(), &surfaces, &states)?;
+    write_profile(
+        options,
+        &profile_dir,
+        mesh.as_ref(),
+        &surfaces,
+        &states,
+        ork_info.as_ref(),
+    )?;
+    write_simulator(
+        options,
+        &simulator_dir,
+        mesh.as_ref(),
+        &surfaces,
+        &states,
+    )?;
 
     let mut cfd_ran = false;
-    let mut note = "CFD sweep skipped (--no-cfd); run it before using this profile".to_string();
-    if options.run_cfd {
+    let mut note = if surfaces.channels == 0 {
+        "no movable fins selected; neutral-only aero table (no CFD sweep needed)".to_string()
+    } else {
+        "CFD sweep skipped (--no-cfd); run it before using this profile".to_string()
+    };
+    if options.run_cfd && surfaces.channels > 0 {
         run_cfd(&simulator_dir, name)?;
         cfd_ran = true;
         let motion = simulator_dir
@@ -195,10 +291,30 @@ fn write_profile(
     mesh: Option<&Mesh>,
     surfaces: &Surfaces,
     states: &[State],
+    ork: Option<&Json>,
 ) -> Result<(), String> {
     let name = options.name;
     let id = ident(name);
     let (cd0, kd, ty, tz, tx) = seed_calibration();
+    let motor_info = ork.and_then(|doc| doc.get("motor"));
+    let text = |key: &str| -> Option<String> {
+        motor_info
+            .and_then(|m| m.get(key))
+            .and_then(Json::text)
+            .map(str::to_string)
+    };
+    let motor_num = |key: &str, default: f64| -> f64 {
+        motor_info
+            .and_then(|m| m.get(key))
+            .and_then(Json::num)
+            .unwrap_or(default)
+    };
+    let source = ork
+        .and_then(|doc| doc.get("rocket"))
+        .and_then(Json::text)
+        .map(str::to_string)
+        .or_else(|| mesh.map(|m| m.name.clone()))
+        .unwrap_or_else(|| "defaults".to_string());
     let body_diameter = mesh
         .map(|m| {
             let cross = m.extent_m[1].min(m.extent_m[2]);
@@ -219,6 +335,7 @@ fn write_profile(
     let max_deflection = surfaces
         .groups
         .iter()
+        .filter(|s| s.movable)
         .map(|s| s.max_deflection())
         .fold(0.0f64, f64::max);
 
@@ -227,19 +344,21 @@ fn write_profile(
         (
             "description".to_string(),
             Json::Str(format!(
-                "Created by rocket-profile from {}; fill in motor data before flying",
-                mesh.map(|m| m.name.clone()).unwrap_or_else(|| "defaults".to_string())
+                "Created by rocket-profile from {source}; fill in thrust and mass before flying"
             )),
         ),
         (
             "motor".to_string(),
             Json::Obj(vec![
-                ("name".to_string(), Json::Str("FILL IN".to_string())),
-                ("diameter_mm".to_string(), num(24.0)),
+                (
+                    "name".to_string(),
+                    Json::Str(text("designation").unwrap_or_else(|| "FILL IN".to_string())),
+                ),
+                ("diameter_mm".to_string(), num(motor_num("diameter_mm", 24.0))),
                 ("impulse_ns".to_string(), num(0.0)),
                 ("propellant_g".to_string(), num(0.0)),
-                ("delay_s".to_string(), num(0.0)),
-                ("digest".to_string(), Json::Str(String::new())),
+                ("delay_s".to_string(), num(motor_num("delay_s", 0.0))),
+                ("digest".to_string(), Json::Str(text("digest").unwrap_or_default())),
                 (
                     "thrust_n".to_string(),
                     Json::Arr(vec![vector([0.0, 0.0]), vector([0.1, 0.0])]),
@@ -748,26 +867,26 @@ fn write_simulator(
 ) -> Result<(), String> {
     let name = options.name;
     let root = simulator.join("rockets").join(name);
+    let stl_path = if options.ork.is_some() {
+        "cad/rocket.stl".to_string()
+    } else {
+        format!("cad/{name}.stl")
+    };
     let (cd0, kd, ty, tz, tx) = seed_calibration();
-    let hinge = surfaces
+    let primary = surfaces
         .groups
-        .first()
-        .map(|s| s.hinge_m[0])
-        .unwrap_or(0.8);
-    let body_radius = surfaces
-        .groups
-        .first()
+        .iter()
+        .find(|s| s.movable)
+        .or_else(|| surfaces.groups.first());
+    let hinge = primary.map(|s| s.hinge_m[0]).unwrap_or(0.8);
+    let body_radius = primary
         .map(|s| s.hinge_m[1].hypot(s.hinge_m[2]))
         .filter(|v| *v > 0.001)
         .or_else(|| mesh.map(|m| m.extent_m[1].min(m.extent_m[2]) / 2.0))
         .unwrap_or(0.038);
-    let chord = surfaces.groups.first().map(|s| s.chord_m).unwrap_or(0.075);
-    let span = surfaces.groups.first().map(|s| s.span_m).unwrap_or(0.10);
-    let thickness = surfaces
-        .groups
-        .first()
-        .map(|s| s.thickness_m)
-        .unwrap_or(0.004);
+    let chord = primary.map(|s| s.chord_m).unwrap_or(0.075);
+    let span = primary.map(|s| s.span_m).unwrap_or(0.10);
+    let thickness = primary.map(|s| s.thickness_m).unwrap_or(0.004);
     let tail = mesh
         .map(|m| m.extent_m[0])
         .unwrap_or(0.0)
@@ -856,10 +975,7 @@ fn write_simulator(
                     Json::Str("../../shared/cfd/dump_lookup.py".to_string()),
                 ),
                 ("out".to_string(), Json::Str("build/cfd".to_string())),
-                (
-                    "stl".to_string(),
-                    Json::Str(format!("cad/{name}.stl")),
-                ),
+                ("stl".to_string(), Json::Str(stl_path.clone())),
                 (
                     "fields".to_string(),
                     Json::Str("build/cfd/fields".to_string()),
@@ -907,7 +1023,7 @@ fn write_simulator(
         set(
             obj_mut(&mut cfg, "geometry")?,
             "mesh",
-            Json::Str(format!("cad/{name}.stl (local, unversioned)")),
+            Json::Str(format!("{stl_path} (local, unversioned)")),
         )?;
     }
     write_text(
@@ -955,7 +1071,7 @@ fn write_simulator(
     set(
         obj_mut(&mut vis, "paths")?,
         "stl",
-        Json::Str(format!("cad/{name}.stl")),
+        Json::Str(stl_path),
     )?;
     set(&mut vis, "fin_states", vis_states)?;
     if let Ok(geometry) = obj_mut(&mut vis, "geometry") {
@@ -972,7 +1088,7 @@ fn write_simulator(
     );
     for surface in &surfaces.groups {
         states_yaml.push_str(&format!(
-            "  - name: {}\n    kind: {}\n    count: {}\n    attachment_m: [{}, {}, {}]\n    span_axis: [{}, {}, {}]\n    deflection_range_deg: [{}, {}]\n    chord_m: {}\n    span_m: {}\n    thickness_m: {}\n",
+            "  - name: {}\n    kind: {}\n    count: {}\n    attachment_m: [{}, {}, {}]\n    span_axis: [{}, {}, {}]\n    deflection_range_deg: [{}, {}]\n    chord_m: {}\n    span_m: {}\n    thickness_m: {}\n    movable: {}\n",
             surface.name,
             match surface.kind {
                 Kind::Fin => "fin",
@@ -989,7 +1105,8 @@ fn write_simulator(
             surface.deflection_range_deg[1],
             surface.chord_m,
             surface.span_m,
-            surface.thickness_m
+            surface.thickness_m,
+            surface.movable
         ));
     }
     states_yaml.push_str("states:\n");
@@ -1009,13 +1126,34 @@ fn write_simulator(
         &root.join("cfd").join("fin_states.yaml"),
         &states_yaml,
     )?;
-    write_text(
-        &root.join("cad").join("README.md"),
-        &format!(
+    let cad_readme = if options.ork.is_some() {
+        format!(
+            "# {name} local meshes\n\nGenerated from the OpenRocket design by\n\
+             `shared/cad/ork_to_stl.py`: `body.stl`, `rocket.stl` and one\n\
+             `fin_<set>_<copy>.stl` per fin, plus the compact `components.json`.\n\
+             STLs are gitignored local inputs; only text manifests are versioned.\n"
+        )
+    } else {
+        format!(
             "# {name} local meshes\n\nPlace `{name}.stl` here before running the CFD sweep.\n\
              Meshes are gitignored local inputs; only fitted numbers are versioned in FC6-II.\n"
-        ),
-    )?;
+        )
+    };
+    write_text(&root.join("cad").join("README.md"), &cad_readme)?;
+
+    // New rockets need the same thin CFD wrapper as rockets/s-lx so that
+    // `make cfd-record PROFILE=rockets/<name>` can find the shared recorder.
+    let wrapper = "#!/usr/bin/env python3\n\
+                   \"\"\"Compatibility wrapper for the shared CFD sweep recorder.\"\"\"\n\n\
+                   import sys\n\
+                   from pathlib import Path\n\n\
+                   ROOT = Path(__file__).resolve().parents[3]\n\
+                   sys.path.insert(0, str(ROOT / \"shared\"))\n\
+                   sys.path.insert(0, str(ROOT))\n\n\
+                   from shared.cfd.record import main\n\n\
+                   if __name__ == \"__main__\":\n\
+                   \tsys.exit(main())\n";
+    write_text(&root.join("cfd").join("run_live_cfd.py"), wrapper)?;
     Ok(())
 }
 
@@ -1029,11 +1167,15 @@ fn fmt_num(v: f64) -> String {
 
 fn run_cfd(simulator: &Path, name: &str) -> Result<(), String> {
     let profile = format!("rockets/{name}");
+    // The simulator Makefile writes to its root `build/cfd` by default; the
+    // importer reads the per-profile copy, so pin --out for this rocket.
+    let cfd_args = format!("CFD_ARGS=--out {profile}/build/cfd");
     let output = Command::new("make")
         .arg("-C")
         .arg(simulator)
         .arg("cfd-record")
         .arg(format!("PROFILE={profile}"))
+        .arg(cfd_args)
         .output()
         .map_err(|e| format!("cannot run make in {}: {e}", simulator.display()))?;
     if !output.status.success() {

@@ -35,6 +35,10 @@ make -C sdk simulate                          # closed-loop C core + telemetry
 make -C sdk create CREATE_NAME=newrocket \
       STL=/path/to/rocket.stl \
       SURFACES=/path/to/surfaces.json
+
+# From an OpenRocket design: geometry + movable fin selection are derived.
+make -C sdk create CREATE_NAME=demork \
+      ORK=/path/to/design.ork MOVABLE_FINS=auto
 ```
 
 `simulate` writes `build/simulate.csv` (the flight CSV schema) and
@@ -46,7 +50,29 @@ make -C sdk create CREATE_NAME=newrocket \
 with `--force`. The command fails with the `make cfd-record` output if the
 sweep cannot run; it never silently writes an unverified lookup.
 
-## Creating a profile
+## Creating a profile from `.ork`
+
+`ORK=<design.ork>` (or `--ork <design.ork>`) uses the simulator's pure-stdlib
+converter, `FC6-II-simulator/shared/cad/ork_to_stl.py`, to generate local STLs
+and a compact `components.json` under
+`FC6-II-simulator/rockets/<name>/cad/`. The SDK reads that manifest to derive
+surfaces, body dimensions and motor metadata, reads `body.stl` for the geometry
+block, and points the CFD/visualiser config at `rocket.stl`. `.ork` and `.stl`
+files stay local and unversioned; only the text manifest/profile is usable for
+version control. `SURFACES=` still overrides the derived surfaces explicitly.
+
+`MOVABLE_FINS=` (or `--movable-fins`) selects which included fin sets move:
+
+| Value | Meaning |
+|---|---|
+| `auto` (default) | first fin set with ≤4 copies; the rest stay fixed |
+| `all` | every fin set (fails cleanly if more than 4 channels) |
+| `none` | no movable fins; neutral-only aero table, no CFD sweep |
+| `name,name,...` or index | explicit fin set names or 0-based indices |
+
+Fixed fins are still written as STL geometry and remain in baseline drag; they
+are excluded from the CFD sweep. At most four movable channels are supported.
+`--ork` and `--stl` are mutually exclusive.
 
 A surface description is JSON. `_m` and `_mm` suffixes are both accepted:
 
@@ -57,7 +83,8 @@ A surface description is JSON. `_m` and `_mm` suffixes are both accepted:
       "name": "fin", "kind": "fin", "count": 4,
       "attachment_m": [0.80, 0.038, 0.0], "span_axis": [0, 1, 0],
       "deflection_range_deg": [-15, 15],
-      "chord_m": 0.075, "span_m": 0.10, "thickness_m": 0.004
+      "chord_m": 0.075, "span_m": 0.10, "thickness_m": 0.004,
+      "movable": true
     }
   ]
 }
@@ -66,19 +93,22 @@ A surface description is JSON. `_m` and `_mm` suffixes are both accepted:
 See `templates/surfaces.json.in` and `templates/surfaces-canard.json.in`.
 Up to four movable channels are swept: a four-fin X-mix, or e.g. two fins plus
 two canards. Each group records its kind, count, first hinge attachment,
-hinge/span axis, deflection range and plate dimensions. `create` derives the
-sweep states from those ranges and writes the same metadata into the
-simulator's `rockets/<name>/config/cfd.json` and `cfd/fin_states.yaml`, so the
-CFD geometry moves the parts the user described rather than anonymous fins.
+hinge/span axis, deflection range and plate dimensions, plus `movable`
+(default `true` for backward compatibility). `create` derives sweep states
+only from movable groups and writes the same metadata, including the `movable`
+flag, into the simulator's `rockets/<name>/config/cfd.json` and
+`cfd/fin_states.yaml`, so the CFD geometry moves the parts the user described
+rather than anonymous fins.
 
 The STL is a local input: its bounding box, volume and triangle count are
 written into `data/profile.json` under `geometry`, but the mesh is never copied
 or committed. Units default to millimetres (`--units m|cm|in` to override).
 
 The generated C core is plain C99 compiled with **gcc**, parameterised from the
-manifest and containing no radio/GPS/pyro code. Fill in the motor thrust table,
-mass, propellant and digest before using `predict`, `solve` or `simulate` on a
-new profile.
+manifest and containing no radio/GPS/pyro code. The `.ork` route fills in motor
+designation, digest, diameter and delay from the design, but thrust, propellant
+and liftoff/empty mass must still be completed before using `predict`, `solve`
+or `simulate` on a new profile.
 
 ## Why Rust/C interop
 

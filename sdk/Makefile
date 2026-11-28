@@ -27,6 +27,8 @@ SIM_ARGS ?=
 # --tolerance and other CLI switches that have no Make variable below.
 CREATE_NAME ?=
 STL ?=
+ORK ?=
+MOVABLE_FINS ?= auto
 SURFACES ?=
 UNITS ?= mm
 SIMULATOR ?=
@@ -84,7 +86,9 @@ simulate: $(BIN) | build
 create: $(BIN)
 	@test -n "$(CREATE_NAME)" || { echo "set CREATE_NAME=<name>"; exit 2; }
 	$(BIN) create $(CREATE_NAME) \
+	  $(if $(ORK),--ork $(ORK),) \
 	  $(if $(STL),--stl $(STL),) \
+	  --movable-fins $(MOVABLE_FINS) \
 	  $(if $(SURFACES),--surfaces $(SURFACES),) \
 	  --units $(UNITS) \
 	  $(if $(SIMULATOR),--simulator $(SIMULATOR),) \

@@ -14,8 +14,10 @@ fn usage() -> ! {
     eprintln!("  solve    <profile.json> <aero.csv> [--out <csv>]");
     eprintln!("  simulate <profile.json> <aero.csv> [--out <csv>] [--events <jsonl>]");
     eprintln!("           [--max-t <s>] [--tilt <deg>] [--wind <m/s>]");
-    eprintln!("  create   <name> [--stl <model.stl>] [--surfaces <surfaces.json>]");
-    eprintln!("           [--units <mm|cm|m|in>] [--simulator <dir>] [--no-cfd] [--force]");
+    eprintln!("  create   <name> [--ork <model.ork>] [--stl <model.stl>]");
+    eprintln!("           [--movable-fins <all|none|auto|name,name,...>]");
+    eprintln!("           [--surfaces <surfaces.json>] [--units <mm|cm|m|in>]");
+    eprintln!("           [--simulator <dir>] [--no-cfd] [--force]");
     eprintln!("           [--target <m>] [--tolerance <m>]");
     std::process::exit(2)
 }
@@ -50,6 +52,8 @@ fn main() -> ExitCode {
 fn create_command(args: &mut impl Iterator<Item = String>) -> Result<(), String> {
     let name = args.next().unwrap_or_else(|| usage());
     let mut stl: Option<PathBuf> = None;
+    let mut ork: Option<PathBuf> = None;
+    let mut movable_fins = "auto".to_string();
     let mut surfaces: Option<PathBuf> = None;
     let mut units = "mm".to_string();
     let mut simulator: Option<PathBuf> = None;
@@ -60,6 +64,8 @@ fn create_command(args: &mut impl Iterator<Item = String>) -> Result<(), String>
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--stl" => stl = Some(PathBuf::from(value(args, "--stl"))),
+            "--ork" => ork = Some(PathBuf::from(value(args, "--ork"))),
+            "--movable-fins" => movable_fins = value(args, "--movable-fins"),
             "--surfaces" => surfaces = Some(PathBuf::from(value(args, "--surfaces"))),
             "--units" => units = value(args, "--units"),
             "--simulator" => simulator = Some(PathBuf::from(value(args, "--simulator"))),
@@ -75,6 +81,8 @@ fn create_command(args: &mut impl Iterator<Item = String>) -> Result<(), String>
     let options = CreateOptions {
         name: &name,
         stl: stl.as_deref(),
+        ork: ork.as_deref(),
+        movable_fins: &movable_fins,
         surfaces: surfaces.as_deref(),
         units: &units,
         workspace: &workspace,
@@ -86,7 +94,7 @@ fn create_command(args: &mut impl Iterator<Item = String>) -> Result<(), String>
     };
     let created = create(&options)?;
     println!(
-        "created {} ({} CFD states); {}",
+        "created {} ({} fin states); {}",
         created.profile_dir.display(),
         created.states,
         created.note

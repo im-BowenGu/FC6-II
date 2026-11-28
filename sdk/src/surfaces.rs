@@ -47,6 +47,9 @@ pub struct Surface {
     pub chord_m: f64,
     pub span_m: f64,
     pub thickness_m: f64,
+    /// False for fixed fins: their geometry is retained but no CFD channel or
+    /// sweep state is allocated for them.
+    pub movable: bool,
     pub first_channel: usize,
 }
 
@@ -112,6 +115,7 @@ impl Surface {
                 "surface '{name}' deflection range must include zero"
             ));
         }
+        let movable = value.get("movable").and_then(Json::boolean).unwrap_or(true);
         Ok(Self {
             name,
             kind,
@@ -122,6 +126,7 @@ impl Surface {
             chord_m: stl::length(value, "chord", 0.075)?,
             span_m: stl::length(value, "span", 0.10)?,
             thickness_m: stl::length(value, "thickness", 0.004)?,
+            movable,
             first_channel,
         })
     }
@@ -151,6 +156,7 @@ impl Surface {
             ("chord_m".to_string(), Json::Num(self.chord_m)),
             ("span_m".to_string(), Json::Num(self.span_m)),
             ("thickness_m".to_string(), Json::Num(self.thickness_m)),
+            ("movable".to_string(), Json::Bool(self.movable)),
             ("first_channel".to_string(), Json::Num(self.first_channel as f64)),
         ])
     }
@@ -214,6 +220,7 @@ impl Surfaces {
                 chord_m: 0.075,
                 span_m: 0.10,
                 thickness_m: 0.004,
+                movable: true,
                 first_channel: 0,
             }],
             channels: 4,
@@ -238,7 +245,9 @@ impl Surfaces {
         let mut channel = 0usize;
         for item in items {
             let surface = Surface::from_json(item, channel)?;
-            channel += surface.count;
+            if surface.movable {
+                channel += surface.count;
+            }
             if channel > 4 {
                 return Err(format!(
                     "surface '{}' exceeds the 4-channel CFD limit; split the sweep",
@@ -281,6 +290,9 @@ impl Surfaces {
                 }
             };
             for group in &self.groups {
+                if !group.movable {
+                    continue;
+                }
                 let deg = group.max_deflection();
                 let label = |base: &str| -> String {
                     if group.name == "fin" {
@@ -376,6 +388,38 @@ mod tests {
         assert_eq!(surfaces.groups[0].hinge_m, [0.8, 0.038, 0.0]);
         assert_eq!(surfaces.groups[1].name, "canard");
         assert!(surfaces.states().iter().any(|s| s.label == "canard_ch3_p10"));
+    }
+
+    #[test]
+    fn movable_flags_control_channels_and_states() {
+        let doc = json::parse(
+            r#"{"surfaces":[
+                {"name":"fixed","kind":"fin","count":4,"movable":false},
+                {"name":"canard","kind":"canard","count":2,
+                 "attachment_m":[0.15,0.033,0]}]}"#,
+        )
+        .unwrap();
+        let surfaces = Surfaces::from_json(&doc).unwrap();
+        assert_eq!(surfaces.channels, 2);
+        assert_eq!(surfaces.groups[0].first_channel, 0);
+        assert_eq!(surfaces.groups[1].first_channel, 0);
+        let states = surfaces.states();
+        assert_eq!(states.len(), 5);
+        assert!(states.iter().any(|s| s.label == "canard_ch0_p15"));
+        assert!(!states.iter().any(|s| s.label.starts_with("fixed_")));
+        assert!(json::write(&surfaces.as_json()).contains("\"movable\": false"));
+    }
+
+    #[test]
+    fn fixed_only_surfaces_have_neutral_state() {
+        let doc = json::parse(
+            r#"{"surfaces":[{"name":"fin","kind":"fin","count":4,
+                             "movable":false}]}"#,
+        )
+        .unwrap();
+        let surfaces = Surfaces::from_json(&doc).unwrap();
+        assert_eq!(surfaces.channels, 0);
+        assert_eq!(surfaces.states().len(), 1);
     }
 
     #[test]
