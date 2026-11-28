@@ -83,9 +83,12 @@ simulate: $(BIN) | build
 
 # Full profile creation: STL + movable surfaces -> avionics text profile and
 # simulator CFD config, then `make cfd-record` and import of the fitted lookup.
+# The CLI treats its working directory as the FC6-II root (profiles go in
+# rockets/<name>, the sibling simulator is the default), so run it from there.
+# ORK/STL/SURFACES/SIMULATOR are interpreted relative to that root too.
 create: $(BIN)
 	@test -n "$(CREATE_NAME)" || { echo "set CREATE_NAME=<name>"; exit 2; }
-	$(BIN) create $(CREATE_NAME) \
+	cd .. && $(abspath $(BIN)) create $(CREATE_NAME) \
 	  $(if $(ORK),--ork $(ORK),) \
 	  $(if $(STL),--stl $(STL),) \
 	  --movable-fins $(MOVABLE_FINS) \

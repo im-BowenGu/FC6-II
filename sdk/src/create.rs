@@ -16,7 +16,7 @@ use std::process::Command;
 pub struct Options<'a> {
     pub name: &'a str,
     pub stl: Option<&'a Path>,
-    /// OpenRocket design converted to local STLs by the simulator's CAD tool.
+    /// OpenRocket design converted to local STLs by this SDK's Rust CAD tool.
     pub ork: Option<&'a Path>,
     /// `all`, `none`, `auto` or a comma-separated list of fin set names/indices.
     pub movable_fins: &'a str,
@@ -105,47 +105,6 @@ fn default_simulator(workspace: &Path) -> PathBuf {
         .join("FC6-II-simulator")
 }
 
-/// Run the simulator's pure-stdlib CAD converter on an OpenRocket design.
-fn convert_ork(
-    simulator: &Path,
-    ork: &Path,
-    out: &Path,
-    units: &str,
-    movable: &str,
-) -> Result<(), String> {
-    let script = simulator.join("shared").join("cad").join("ork_to_stl.py");
-    if !script.is_file() {
-        return Err(format!(
-            "CAD converter not found at {} (expected in FC6-II-simulator/shared/cad)",
-            script.display()
-        ));
-    }
-    let python = std::env::var("PYTHON").unwrap_or_else(|_| "python3".to_string());
-    let output = Command::new(&python)
-        .arg(&script)
-        .arg("--ork")
-        .arg(ork)
-        .arg("--out")
-        .arg(out)
-        .arg("--units")
-        .arg(units)
-        .arg("--movable-fins")
-        .arg(movable)
-        .current_dir(simulator)
-        .output()
-        .map_err(|e| format!("cannot run {python} CAD converter: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            ".ork conversion failed ({}):\n{}{}",
-            python,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    println!("{}", String::from_utf8_lossy(&output.stdout).trim_end());
-    Ok(())
-}
-
 /// Create or refresh a complete profile and its CFD inputs.
 pub fn create(options: &Options<'_>) -> Result<Created, String> {
     let name = options.name;
@@ -182,17 +141,19 @@ pub fn create(options: &Options<'_>) -> Result<Created, String> {
         return Err("--movable-fins requires --ork".to_string());
     }
 
-    // An .ork design is converted once into local CAD inputs inside the
+    // An .ork design is converted by this SDK into local CAD inputs inside the
     // simulator profile. Only compact text (components.json) is usable for
     // versioning; the STL files stay unversioned local artefacts.
     let cad_dir = simulator_dir.join("rockets").join(name).join("cad");
     let ork_info = match options.ork {
-        Some(ork) => {
-            convert_ork(&simulator_dir, ork, &cad_dir, options.units, options.movable_fins)?;
-            let raw = fs::read_to_string(cad_dir.join("components.json"))
-                .map_err(|e| format!("cannot read converted CAD manifest: {e}"))?;
-            Some(json::parse(&raw)?)
-        }
+        Some(ork) => Some(crate::ork::convert(
+            ork,
+            &cad_dir,
+            options.units,
+            64,
+            options.movable_fins,
+            15.0,
+        )?),
         None => None,
     };
 
@@ -1129,7 +1090,7 @@ fn write_simulator(
     let cad_readme = if options.ork.is_some() {
         format!(
             "# {name} local meshes\n\nGenerated from the OpenRocket design by\n\
-             `shared/cad/ork_to_stl.py`: `body.stl`, `rocket.stl` and one\n\
+             `rocket-profile create --ork` (Rust): `body.stl`, `rocket.stl` and one\n\
              `fin_<set>_<copy>.stl` per fin, plus the compact `components.json`.\n\
              STLs are gitignored local inputs; only text manifests are versioned.\n"
         )
@@ -1141,19 +1102,9 @@ fn write_simulator(
     };
     write_text(&root.join("cad").join("README.md"), &cad_readme)?;
 
-    // New rockets need the same thin CFD wrapper as rockets/s-lx so that
-    // `make cfd-record PROFILE=rockets/<name>` can find the shared recorder.
-    let wrapper = "#!/usr/bin/env python3\n\
-                   \"\"\"Compatibility wrapper for the shared CFD sweep recorder.\"\"\"\n\n\
-                   import sys\n\
-                   from pathlib import Path\n\n\
-                   ROOT = Path(__file__).resolve().parents[3]\n\
-                   sys.path.insert(0, str(ROOT / \"shared\"))\n\
-                   sys.path.insert(0, str(ROOT))\n\n\
-                   from shared.cfd.record import main\n\n\
-                   if __name__ == \"__main__\":\n\
-                   \tsys.exit(main())\n";
-    write_text(&root.join("cfd").join("run_live_cfd.py"), wrapper)?;
+    // The GPU/Python backend lives in this simulator repo only. `run_cfd`
+    // points `make cfd-record` at the existing shared recorder wrapper, so
+    // created rockets never need another Python file written into the repo.
     Ok(())
 }
 
@@ -1175,6 +1126,8 @@ fn run_cfd(simulator: &Path, name: &str) -> Result<(), String> {
         .arg(simulator)
         .arg("cfd-record")
         .arg(format!("PROFILE={profile}"))
+        .arg(format!("CFD_CONFIG={profile}/config/cfd.json"))
+        .arg("LIVE_CFD=rockets/s-lx/cfd/run_live_cfd.py")
         .arg(cfd_args)
         .output()
         .map_err(|e| format!("cannot run make in {}: {e}", simulator.display()))?;

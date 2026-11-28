@@ -32,12 +32,17 @@ text data, generates the CFD config in `../FC6-II-simulator/`, runs that repo's
 ```sh
 make -C sdk create CREATE_NAME=<name> STL=<model.stl> SURFACES=<surfaces.json>
 
-# Or derive geometry, surfaces and motor metadata from an OpenRocket design:
+# Or derive geometry, surfaces and motor metadata from an OpenRocket design
+# using the SDK's Rust .ork converter:
 make -C sdk create CREATE_NAME=<name> ORK=<design.ork> MOVABLE_FINS=auto
 ```
 
-`MOVABLE_FINS=none` keeps all fins fixed (neutral-only aero table, no CFD
-sweep); `all` moves every fin set; names/indices select a subset.
+`create` runs from this FC6-II root, so input paths are relative to it
+(absolute paths also work). `MOVABLE_FINS=none` keeps all fins fixed
+(neutral-only aero table, no CFD sweep); `all` moves every fin set;
+names/indices select a subset. The SDK wrapper drives the simulator's GPU
+CFD sweep automatically; pass `CREATE_FLAGS=--no-cfd` when Taichi/CUDA is
+unavailable.
 
 Keep the guidance core free of radio, GNSS, pyro and ground-command code.
 Rule 13 compliance is a per-profile property documented in the profile README.

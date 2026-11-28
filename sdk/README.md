@@ -16,9 +16,10 @@ here. Only compact text data lives in `rockets/<name>/data/`.
 | `src/lib.rs` | profile/aero loaders, reduced-order 100 Hz model |
 | `src/ffi.rs` | Rust ↔ C structs and declarations for the untouched flight core |
 | `src/json.rs` | dependency-free JSON reader and writer (no crates.io access) |
-| `src/stl.rs` | binary/ASCII STL reader: bounds, volume, triangle count |
+| `src/stl.rs` | binary/ASCII STL reader and binary writer/append helpers |
+| `src/ork.rs` | dependency-free `.ork` (ZIP/DEFLATE/XML) → STL + manifest converter |
 | `src/surfaces.rs` | movable-surface schema, attachment/axis/range, CFD states |
-| `src/create.rs` | full profile scaffold, simulator config, CFD hook, lookup import |
+| `src/create.rs` | profile scaffold, simulator config, GPU CFD wrapper, lookup import |
 | `src/simulate.rs` | closed-loop C-core simulation with actuator/plant/sensor frames |
 | `src/main.rs` | `rocket-profile` CLI |
 | `templates/` | starting points for profile data and surface descriptions |
@@ -38,28 +39,36 @@ make -C sdk create CREATE_NAME=newrocket \
 
 # From an OpenRocket design: geometry + movable fin selection are derived.
 make -C sdk create CREATE_NAME=demork \
-      ORK=/path/to/design.ork MOVABLE_FINS=auto
+      ORK=../path/to/design.ork MOVABLE_FINS=auto
 ```
+
+`create` runs from the FC6-II root, so `ORK=`, `STL=`, `SURFACES=` and
+`SIMULATOR=` are interpreted relative to that root (absolute paths also work).
 
 `simulate` writes `build/simulate.csv` (the flight CSV schema) and
 `build/simulate.events.jsonl` (state changes, apogee, ejection). Override with
 `SIM_OUT`, `EVENTS` and `SIM_ARGS` (for example `SIM_ARGS="--tilt 5 --wind 3"`).
 
-`create` needs a GPU/ Taichi for the automatic CFD sweep. Without it, run
+`create` needs a GPU/Taichi for the automatic CFD sweep. Rust drives it by
+calling `make cfd-record` in the sibling simulator repo with the per-rocket
+`CFD_CONFIG` and the shared Taichi recorder (`LIVE_CFD`). Without a GPU, run
 `CREATE_FLAGS=--no-cfd` to keep the scaffold, then install Taichi and rerun
 with `--force`. The command fails with the `make cfd-record` output if the
 sweep cannot run; it never silently writes an unverified lookup.
 
 ## Creating a profile from `.ork`
 
-`ORK=<design.ork>` (or `--ork <design.ork>`) uses the simulator's pure-stdlib
-converter, `FC6-II-simulator/shared/cad/ork_to_stl.py`, to generate local STLs
-and a compact `components.json` under
-`FC6-II-simulator/rockets/<name>/cad/`. The SDK reads that manifest to derive
-surfaces, body dimensions and motor metadata, reads `body.stl` for the geometry
-block, and points the CFD/visualiser config at `rocket.stl`. `.ork` and `.stl`
-files stay local and unversioned; only the text manifest/profile is usable for
-version control. `SURFACES=` still overrides the derived surfaces explicitly.
+`ORK=<design.ork>` (or `--ork <design.ork>`) uses this SDK's own Rust converter
+(`src/ork.rs`, no Python and no crates) to read the design's ZIP/DEFLATE/XML
+member and generate local STLs plus a compact `components.json` under
+`FC6-II-simulator/rockets/<name>/cad/`. It emits a watertight `body.stl`, one
+`fin_<set>_<copy>.stl` per fin copy, a combined `rocket.stl` for the visualiser,
+and the manifest. The SDK reads that manifest to derive surfaces, body
+dimensions and motor metadata, reads `body.stl` for the geometry block, and
+points the CFD/visualiser config at `rocket.stl`. `.ork` and `.stl` files stay
+local and unversioned; only the text manifest/profile is usable for version
+control. `SURFACES=` still overrides the derived surfaces explicitly. The
+simulator repo no longer carries a CAD/profile exporter.
 
 `MOVABLE_FINS=` (or `--movable-fins`) selects which included fin sets move:
 

@@ -166,6 +166,101 @@ pub fn read(path: &Path, units: &str) -> Result<Mesh, String> {
     }
 }
 
+/// Write a binary STL from an indexed triangle mesh. `scale` converts the
+/// caller's coordinates (metres in the CAD converter) into the requested units.
+pub fn write_binary(
+    path: &Path,
+    header: &str,
+    scale: f64,
+    vertices: &[[f64; 3]],
+    triangles: &[[usize; 3]],
+) -> Result<(), String> {
+    let mut bytes = Vec::with_capacity(84 + 50 * triangles.len());
+    let mut name = header.to_string();
+    name.truncate(79);
+    bytes.extend_from_slice(name.as_bytes());
+    bytes.resize(80, 0);
+    bytes.extend_from_slice(&(triangles.len() as u32).to_le_bytes());
+    for tri in triangles {
+        let a = vertices
+            .get(tri[0])
+            .ok_or("STL triangle references a missing vertex")?;
+        let b = vertices
+            .get(tri[1])
+            .ok_or("STL triangle references a missing vertex")?;
+        let c = vertices
+            .get(tri[2])
+            .ok_or("STL triangle references a missing vertex")?;
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let normal = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let magnitude = normal.iter().map(|q| q * q).sum::<f64>().sqrt();
+        let magnitude = if magnitude > 0.0 { magnitude } else { 1.0 };
+        for value in normal.iter().map(|q| (q / magnitude) as f32) {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for point in [a, b, c] {
+            for coord in point.iter().map(|q| (*q * scale) as f32) {
+                bytes.extend_from_slice(&coord.to_le_bytes());
+            }
+        }
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Start a combined STL; `append_binary` adds triangle blocks and
+/// `set_count` patches the final header.
+pub fn init_binary(path: &Path, header: &str) -> Result<(), String> {
+    let mut bytes = [0u8; 84];
+    let name = header.chars().take(79).collect::<String>();
+    bytes[..name.len()].copy_from_slice(name.as_bytes());
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Append the triangle blocks of one binary STL to another.
+pub fn append_binary(source: &Path, target: &Path) -> Result<usize, String> {
+    let bytes = fs::read(source)
+        .map_err(|e| format!("cannot read {}: {e}", source.display()))?;
+    if bytes.len() < 84 {
+        return Err(format!("{}: not a binary STL", source.display()));
+    }
+    let count = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
+    if bytes.len() != 84 + 50 * count {
+        return Err(format!("{}: not a binary STL", source.display()));
+    }
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(target)
+        .map_err(|e| format!("cannot open {}: {e}", target.display()))?;
+    use std::io::Write;
+    file.write_all(&bytes[84..])
+        .map_err(|e| format!("cannot append to {}: {e}", target.display()))?;
+    Ok(count)
+}
+
+pub fn set_count(path: &Path, count: usize) -> Result<(), String> {
+    let mut bytes = fs::read(path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if bytes.len() < 84 {
+        return Err(format!("{}: not a binary STL", path.display()));
+    }
+    bytes[80..84].copy_from_slice(&(count as u32).to_le_bytes());
+    fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
 /// Convert mesh metrics into the JSON block written to `profile.json`.
 pub fn as_json(mesh: &Mesh) -> Json {
     let number = |v: f64| Json::Num(v);
