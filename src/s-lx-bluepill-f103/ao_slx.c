@@ -18,10 +18,21 @@
 #include "ao_icm20689.h"
 #include "ao_pca9685.h"
 #include "ao_fat.h"
+#include "ao_crc_ccitt.h"
+#include "ao_button.h"
+#include "ao_log.h"
 #include "slx_profile.h"
+
+#if AO_SLX_BENCH_CONSOLE
+#include "ao_usb.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
+
+/* ao_log_fat.c defines this writer, but upstream ao_log.h omits its
+ * prototype. Declare it locally rather than editing shared firmware. */
+uint8_t ao_log_mega(struct ao_log_mega *log);
 
 /* 8.3 FAT name: "S-LX.CSV". */
 #define AO_SLX_LOG_NAME	"S-LX   CSV"
@@ -37,12 +48,16 @@ static struct ao_task		ao_slx_task;
 static uint8_t			ao_slx_tick_wchan;
 static slx_guidance_t		ao_slx_guidance;
 static int8_t			ao_slx_log_fd = -1;
+static uint16_t			ao_slx_log_crc;
 static float			ao_slx_vbat;
 
+#if !AO_SLX_BENCH_CONSOLE
 /*
- * No console exists on this target. These stubs satisfy the unconditional
+ * No console exists in the flight image. These stubs satisfy the unconditional
  * command/stdio registration in shared STM32F1 drivers without linking the
- * interactive command shell or any serial/USB stdio backend.
+ * interactive command shell or any serial/USB stdio backend. Makefile.bench
+ * sets AO_SLX_BENCH_CONSOLE=1 and links the real USB, stdio and cmd sources
+ * instead so none of these symbols are emitted twice.
  */
 void
 ao_cmd_register(const struct ao_cmds *cmds)
@@ -118,6 +133,7 @@ _write(int fd, char *buf, int len)
 	return len;
 }
 #endif
+#endif /* !AO_SLX_BENCH_CONSOLE */
 
 /* Called from the 100 Hz SysTick ISR. ao_wakeup() is ISR-safe. */
 void
@@ -138,13 +154,23 @@ ao_slx_write_fins(const float fins[4])
 	}
 }
 
+/*
+ * Item 1: CRC-CCITT footer over every CSV row written so far. A separate
+ * footer keeps SLX_CSV_HEADER (and the SDK TELEMETRY_HEADER) unchanged.
+ */
 static void
 ao_slx_log_close(void)
 {
+	char footer[16];
+
 	if (ao_slx_log_fd >= 0) {
+		(void) snprintf(footer, sizeof(footer), "CRC16,%04X\r\n",
+				(unsigned int) ao_slx_log_crc);
+		(void) ao_fat_write(ao_slx_log_fd, footer, (int) strlen(footer));
 		(void) ao_fat_sync();
 		(void) ao_fat_close(ao_slx_log_fd);
 		ao_slx_log_fd = -1;
+		ao_slx_log_crc = 0U;
 	}
 }
 
@@ -153,14 +179,65 @@ ao_slx_log_row(const slx_snapshot_t *snap)
 {
 	char row[AO_SLX_ROW_SIZE];
 	size_t len;
+	size_t i;
 
 	if (ao_slx_log_fd < 0) {
 		return;
 	}
 	len = slx_format_csv_row(row, sizeof(row), snap, ao_slx_vbat);
 	if (len != 0U) {
+		for (i = 0U; i < len; i++) {
+			ao_slx_log_crc = ao_crc16_ccitt(ao_slx_log_crc,
+							(uint8_t) row[i]);
+		}
 		(void) ao_fat_write(ao_slx_log_fd, row, (int) len);
 	}
+}
+
+/*
+ * Item 4: AltOS binary log writer. ao_log_fat.c opens its FAT file when it
+ * sees a GPS-time record; we synthesise one with a fixed date so no GNSS
+ * hardware (or telemetry task) is needed. All records use the 32-byte
+ * AO_LOG_FORMAT_TELEMEGA layout understood by the AltOS host tools.
+ */
+static void
+ao_slx_binlog_open(void)
+{
+	struct ao_log_mega rec;
+
+	memset(&rec, 0, sizeof(rec));
+	rec.type = AO_LOG_GPS_TIME;
+	rec.u.gps.year = 27;	/* 2027; only selects the log file name */
+	rec.u.gps.month = 1;
+	rec.u.gps.day = 1;
+	(void) ao_log_mega(&rec);
+}
+
+static void
+ao_slx_binlog_row(const slx_snapshot_t *snap)
+{
+	struct ao_log_mega rec;
+	uint8_t i;
+	uint8_t sum = 0x5aU;
+
+	memset(&rec, 0, sizeof(rec));
+	rec.type = AO_LOG_SENSOR;
+	rec.tick = (uint16_t) ao_time();
+	rec.u.sensor.pres = (uint32_t) snap->pressure_pa;
+	rec.u.sensor.accel_x = (int16_t) (snap->imu.ax_g * 1000.0f);
+	rec.u.sensor.accel_y = (int16_t) (snap->imu.ay_g * 1000.0f);
+	rec.u.sensor.accel_z = (int16_t) (snap->imu.az_g * 1000.0f);
+	rec.u.sensor.gyro_x = (int16_t) (snap->imu.gx_dps * 100.0f);
+	rec.u.sensor.gyro_y = (int16_t) (snap->imu.gy_dps * 100.0f);
+	rec.u.sensor.gyro_z = (int16_t) (snap->imu.gz_dps * 100.0f);
+	rec.u.sensor.accel = rec.u.sensor.accel_z;
+
+	rec.csum = 0U;
+	for (i = 0U; i < sizeof(rec); i++) {
+		sum = (uint8_t) (sum + ((uint8_t *) &rec)[i]);
+	}
+	rec.csum = (uint8_t) (0U - sum);
+	(void) ao_log_mega(&rec);
 }
 
 static void
@@ -198,8 +275,8 @@ ao_slx_control(void)
 		imu.gy_dps = raw.gy_dps;
 		imu.gz_dps = raw.gz_dps;
 
-		/* PA0 arm switch is active low with the internal pull-up. */
-		arm_closed = ao_gpio_get(AO_SLX_ARM_PORT, AO_SLX_ARM_PIN) == 0U;
+		/* PA0 arm switch is active low; ao_button_get() is debounced. */
+		arm_closed = ao_button_get(AO_BUTTON_ARM) != 0U;
 
 		/* ao_time() is in 10 ms ticks; guidance works in milliseconds. */
 		snap = slx_guidance_tick(&ao_slx_guidance,
@@ -218,6 +295,7 @@ ao_slx_control(void)
 		}
 
 		ao_slx_log_row(&snap);
+		ao_slx_binlog_row(&snap);
 		if (snap.close_log) {
 			ao_slx_log_close();
 			ao_led_on(AO_LED_GREEN);
@@ -257,14 +335,25 @@ main(void)
 	ao_spi_init();
 	ao_dma_init();
 
-	ao_enable_input(AO_SLX_ARM_PORT, AO_SLX_ARM_PIN, AO_EXTI_MODE_PULL_UP);
+	/* ao_button_init() configures PA0 with its pull-up and starts the
+	 * 50 ms debounce via the AltOS fast timer (TIM4). */
+	ao_button_init();
 	ao_adc_single_init();
+
+#if AO_SLX_BENCH_CONSOLE
+	/* Bench image only. Never enabled in the flight Makefile: USB stays
+	 * hard-disabled so the flight target accepts no signal after lift-off. */
+	ao_usb_init();
+	ao_cmd_init();
+#endif
 
 	/* FAT init also initialises the microSD card through ao_bufio_init(). */
 	ao_fat_init();
 	if (!ao_slx_log_open()) {
 		slx_guidance_force_fault(&ao_slx_guidance, SLX_FAULT_LOG_INIT);
 		fault = true;
+	} else {
+		ao_slx_binlog_open();
 	}
 
 	/* Centre all four servos before the arm switch is closed. */

@@ -1,0 +1,120 @@
+#
+# S-LX STM32F103C8T6 BENCH-ONLY build with a USB command console.
+#
+# DO NOT FLIGHT THIS IMAGE. It enables HAS_USB and links the interactive
+# command shell. The flight build (Makefile) leaves HAS_USB at 0 and links
+# only the no-op console stubs in ao_slx.c. Rule 13 posture is preserved in
+# the flight image: no radio, GNSS, ground control or pyro in either build.
+#
+# Build with:  make -f Makefile.bench
+#
+
+include ../stm32f1/Makefile.defs
+
+# Item 5 is off by default; keep the C preprocessor in step with SRC.
+AO_SLX_USE_STORAGE ?= 0
+
+INC = \
+	ao.h \
+	ao_arch.h \
+	ao_arch_funcs.h \
+	ao_pins.h \
+	ao_product.h \
+	ao_adc_single.h \
+	ao_bmp280.h \
+	ao_icm20689.h \
+	ao_pca9685.h \
+	ao_fat.h \
+	ao_crc_ccitt.h \
+	ao_button.h \
+	ao_fast_timer.h \
+	ao_log.h \
+	ao_storage.h \
+	ao_usb.h \
+	slx_profile.h \
+	slx_aero.h \
+	stm32f1.h \
+	Makefile.bench
+
+#
+# Everything from the flight image plus the minimal AltOS USB console stack.
+# No radio, telemetry, GPS, companion or pyro sources are linked.
+#
+ALTOS_SRC = \
+	ao_clock.c \
+	ao_timer.c \
+	ao_mutex.c \
+	ao_boot_chain.c \
+	ao_interrupt.c \
+	ao_product.c \
+	ao_romconfig.c \
+	ao_task.c \
+	ao_panic.c \
+	ao_dma_stm.c \
+	ao_spi_stm.c \
+	ao_i2c_stm.c \
+	ao_led.c \
+	ao_adc_single_stm.c \
+	ao_sdcard.c \
+	ao_bufio.c \
+	ao_fat.c \
+	ao_crc_ccitt.c \
+	ao_button.c \
+	ao_fast_timer.c \
+	ao_log_fat.c \
+	ao_bmp280.c \
+	ao_icm20689.c \
+	ao_pca9685.c \
+	slx_profile.c \
+	slx_aero.c \
+	ao_usb_stm.c \
+	ao_stdio.c \
+	ao_cmd.c
+
+# Optional non-volatile backup storage follows the same flag as the flight
+# build; no external part is fitted by default.
+ifeq ($(strip $(AO_SLX_USE_STORAGE)),1)
+ALTOS_SRC += ao_storage.c ao_m25.c
+endif
+
+PRODUCT=S-LX-F103-BENCH
+PRODUCT_DEF=-DSLX_F103 -DFAT_COMMANDS=0 -DAO_SLX_BENCH_CONSOLE=1
+IDPRODUCT=0x002A
+
+CFLAGS = $(PRODUCT_DEF) -DAO_SLX_USE_STORAGE=$(AO_SLX_USE_STORAGE) $(STM32F1_CFLAGS)
+
+PROGNAME=s-lx-bluepill-f103-bench
+PROG=$(PROGNAME)-$(VERSION).elf
+HEX=$(PROGNAME)-$(VERSION).ihx
+
+SRC=$(ALTOS_SRC) ao_slx.c
+OBJ=$(SRC:.c=.o)
+
+# Legacy FAT/log drivers predate this fork's strict conversion checks.
+ao_fat.o: CFLAGS += -Wno-conversion -Wno-sign-conversion -Wno-format
+ao_sdcard.o: CFLAGS += -Wno-conversion -Wno-sign-conversion -Wno-format
+# ao_log_fat.c defines ao_log_mega() without an upstream ao_log.h prototype.
+ao_log_fat.o: CFLAGS += -Wno-conversion -Wno-sign-conversion -Wno-format -Wno-missing-prototypes -Wno-missing-declarations
+# Legacy M25 driver prints uint32_t with %ld; only built with item 5 enabled.
+ao_m25.o: CFLAGS += -Wno-format
+
+# Bench images are flashed over SWD; no USB flash-loader image is produced.
+all: $(PROG) $(HEX)
+
+$(PROG): Makefile.bench $(OBJ) altos.ld
+	$(call quiet,CC) $(LDFLAGS) -o $(PROG) $(OBJ) $(LIBS)
+
+$(HEX): $(PROG)
+	$(call quiet,ELFTOHEX) --output=$@ $*.elf
+
+$(OBJ): $(INC)
+
+distclean: clean
+
+clean:
+	rm -f *.o $(PROGNAME)-*.elf $(PROGNAME)-*.ihx $(PROGNAME)-*.map
+	rm -f ao_product.h
+
+install:
+
+uninstall:

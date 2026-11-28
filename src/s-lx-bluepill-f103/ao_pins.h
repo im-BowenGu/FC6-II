@@ -29,6 +29,11 @@
 #define AO_APB2CLK                      72000000UL
 #define AO_ADCCLK                       12000000UL
 
+/* APB dividers behind the clock macros above. ao_fast_timer.c derives the
+ * general-purpose timer clock from these when selecting its prescaler. */
+#define AO_APB1_PRESCALER               2
+#define AO_APB2_PRESCALER               1
+
 /* Kernel configuration. The guidance and logger each get a 768-byte stack. */
 #define HAS_TASK                        1
 #define HAS_TASK_INFO                   1
@@ -39,19 +44,55 @@
 #define HAS_SAMPLE_PROFILE              0
 #define AO_PROFILE                      0
 
-/* Rule-13 posture. */
+/*
+ * Rule-13 posture. The flight image has no radio, GNSS, pyro or console.
+ *
+ * AO_SLX_BENCH_CONSOLE is the one switch for the optional bench-only USB
+ * command console. It stays 0 in the flight Makefile; Makefile.bench sets it
+ * to 1 and links the USB/stdio/command sources as a separate image.
+ */
+#ifndef AO_SLX_BENCH_CONSOLE
+#define AO_SLX_BENCH_CONSOLE             0
+#endif
+
 #define HAS_RADIO                       0
 #define HAS_TELEMETRY                   0
 #define HAS_APRS                        0
 #define HAS_COMPANION                   0
+#if AO_SLX_BENCH_CONSOLE
+#define HAS_USB                         1
+/* Blue Pill D+ (PA12) has a fixed 1.5k pull-up; no GPIO to toggle. */
+#define HAS_USB_PULLUP                  0
+#else
 #define HAS_USB                         0
+#endif
 #define HAS_PYRO                        0
 #define AO_PYRO_NUM                     0
 #define HAS_GPS                         0
+
+/*
+ * Non-volatile backup log/config. Disabled by default: no external storage
+ * part is fitted to the flight article. Set AO_SLX_USE_STORAGE=1 (make
+ * variable) only after fitting an M25-family SPI NOR flash and rechecking
+ * UKROC mass/CG. See README.md in this directory.
+ */
+#ifndef AO_SLX_USE_STORAGE
+#define AO_SLX_USE_STORAGE              0
+#endif
+/*
+ * M25 NOR flash is a storage-config device, not an I2C EEPROM. Keep the two
+ * ao_config.h backends mutually exclusive: enabling both redefines the
+ * ao_config_* macros. HAS_EEPROM gates the unrelated AT24C driver, which is
+ * not fitted here, so it stays off even when item 5 is enabled.
+ */
+#define USE_STORAGE_CONFIG              AO_SLX_USE_STORAGE
 #define USE_EEPROM_CONFIG               0
-#define USE_STORAGE_CONFIG              0
 #define HAS_EEPROM                      0
 #define HAS_LOG                         0
+
+/* Binary log record layout used by ao_log_fat.c and ao_slx.c. The AltOS
+ * log driver itself (ao_log.c) is not linked; only the FAT writer is. */
+#define AO_LOG_FORMAT                   AO_LOG_FORMAT_TELEMEGA
 
 #define LOW_LEVEL_DEBUG                 0
 #define HAS_BEEP                        0
@@ -123,5 +164,30 @@ void slx_timer_hook(void);
 #define AO_SLX_ARM_PIN                0
 #define AO_SLX_LED_PORT               LED_0_PORT
 #define AO_SLX_LED_PIN                LED_0_PIN
+
+/*
+ * Item 2: AltOS button/debounce driver for the arm switch. TIM4 is otherwise
+ * unused (no beeper, PWM or quadrature on this target). The AltOS button API
+ * returns a stable value via ao_button_get(AO_BUTTON_ARM) after 50 ms.
+ */
+#define AO_FAST_TIMER                   4
+#define FAST_TIMER_FREQ                 10000
+#define AO_BUTTON_COUNT                 1
+#define AO_BUTTON_MODE                  AO_EXTI_MODE_PULL_UP
+#define AO_BUTTON_INVERTED              1
+#define AO_BUTTON_ARM                   0
+#define AO_BUTTON_0_PORT                AO_SLX_ARM_PORT
+#define AO_BUTTON_0                     AO_SLX_ARM_PIN
+
+/*
+ * Item 5: optional M25-family SPI NOR flash on PA3, sharing SPI1 with the SD
+ * card. Only compiled when AO_SLX_USE_STORAGE=1; the flight image leaves it
+ * out because no such part is installed.
+ */
+#if AO_SLX_USE_STORAGE
+#define AO_M25_SPI_BUS                  (AO_SPI_1_PA5_PA6_PA7 | AO_SPI_MODE_0)
+#define AO_M25_SPI_CS_PORT              (&stm_gpioa)
+#define AO_M25_SPI_CS_MASK              (1U << 3)
+#endif
 
 #endif /* _AO_PINS_H_ */
