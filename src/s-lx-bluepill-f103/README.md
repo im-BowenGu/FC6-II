@@ -56,9 +56,29 @@ Both builds share this directory and therefore the same `.o` files. Run
 
 ## Verification
 
-There is no ARM cross toolchain in this workspace, so the firmware ELF cannot
-be rebuilt here. The C sources were syntax-checked with host `gcc`, and the
-unchanged guidance core / SDK host tests remain the authoritative verification:
+### ARM cross build
+
+An ARM ELF for both images is produced with GCC 15.3.1 from nixpkgs, obtained
+via `nix-shell -p gcc-arm-embedded-15`. The nixpkgs `picolibc` is built in ARM
+state and is incompatible with the Thumb-only Cortex-M3 objects, so the build
+check uses the toolchain-bundled newlib-nano (Thumb) plus a local copy of
+`picolibc.ld` for the `altos.ld` memory map and local syscall shims. These are
+build-environment-only workarounds outside the firmware tree; production
+builds use picolibc as upstream does.
+
+Results (`arm-none-eabi-size`):
+
+| Image | text | data | bss | Flash limit | RAM limit |
+| --- | --- | --- | --- | --- | --- |
+| Flight | 35,342 B | 100 B | 10,892 B | 58 KB | 20 KB |
+| Bench | 39,206 B | 108 B | 12,020 B | 58 KB | 20 KB |
+
+Both ELFs are little-endian ELF32 ARM with a valid Cortex-M3 entry point.
+
+### Host tests
+
+The unchanged guidance core / SDK host tests remain authoritative for the
+navigation math:
 
 ```sh
 make -C ../../sdk test CARGO=/nix/store/c2ii5nkzv440xj9igxsd49i8f5y2vr6f-cargo-1.99.1/bin/cargo

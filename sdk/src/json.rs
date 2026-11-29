@@ -1,6 +1,4 @@
-//! Dependency-free JSON reader for profile manifests.
-//!
-//! Keeps the SDK buildable with just rustc/cargo -- no registry access needed.
+//! Dependency-free JSON reader/writer.
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Json {

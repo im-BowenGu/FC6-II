@@ -1,8 +1,4 @@
-//! Dependency-free STL reader for profile creation.
-//!
-//! Binary and ASCII STL are supported. The mesh itself is never copied into
-//! the avionics repo: only the numeric geometry derived here is written to the
-//! profile manifest. Rocket meshes stay local, unversioned inputs.
+//! Binary/ASCII STL reader and binary writer.
 
 use crate::json::Json;
 use std::fs;

@@ -1,9 +1,4 @@
-//! Rust <-> C interop. The C guidance core stays untouched and is compiled by
-//! gcc into `build/libslx_c.a`; Rust calls its stable, hardware-independent
-//! functions through `extern "C"`. No clang and no C source edits are used.
-//!
-//! The struct layouts below mirror `rockets/s-lx/include/slx_profile.h`. Keep
-//! them in sync with that header: they are the only ABI contract in the SDK.
+//! C ABI structs mirroring `rockets/s-lx/include/slx_profile.h`.
 
 /// `slx_imu_t`: specific force in g and angular rates in deg/s.
 #[repr(C)]

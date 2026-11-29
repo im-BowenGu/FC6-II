@@ -1,10 +1,4 @@
-//! Pure-Rust OpenRocket (`.ork`) to CAD/profile glue.
-//!
-//! A design is a ZIP archive containing one XML member. This module reads it
-//! without crates or Python, generates watertight binary STL plates for the
-//! body and each fin copy, and emits the compact `components.json` manifest the
-//! profile builder consumes. Meshes stay local and unversioned; only text is
-//! ever copied into a rocket profile.
+//! `.ork` (ZIP/XML) to STL and manifest converter.
 
 use crate::json::{self, Json};
 use crate::stl;
@@ -59,10 +53,7 @@ impl Node {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Minimal XML reader: elements, attributes and direct character data are all
-// the OpenRocket schema needs. No namespaces or DTD resolution are required.
-// ---------------------------------------------------------------------------
+// XML reader
 
 struct Xml<'a> {
     bytes: &'a [u8],
@@ -263,10 +254,7 @@ fn parse_xml(bytes: &[u8]) -> Result<Node, String> {
     xml.element()
 }
 
-// ---------------------------------------------------------------------------
-// ZIP reader with a self-contained DEFLATE decoder (stored, fixed and dynamic
-// Huffman blocks). OpenRocket writes a single deflated XML member.
-// ---------------------------------------------------------------------------
+// ZIP reader and DEFLATE decoder
 
 fn u16_at(bytes: &[u8], at: usize) -> Result<u16, String> {
     let chunk: [u8; 2] = bytes
@@ -820,9 +808,7 @@ fn section_radius(section: &Section, x: f64) -> f64 {
     fore + t * (aft - fore)
 }
 
-// ---------------------------------------------------------------------------
 // Mesh generation
-// ---------------------------------------------------------------------------
 
 #[derive(Default)]
 struct Mesh {
@@ -1071,9 +1057,7 @@ fn build_fin(
     Ok(mesh)
 }
 
-// ---------------------------------------------------------------------------
 // Movable-fin selection and manifest
-// ---------------------------------------------------------------------------
 
 fn select_movable(fins: &mut [Fin], selector: &str) -> Result<(), String> {
     for fin in fins.iter_mut() {

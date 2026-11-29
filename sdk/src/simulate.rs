@@ -1,10 +1,5 @@
-//! Closed-loop profile simulation around the *real* C guidance core.
-//!
-//! This replaces the deleted HIL bench's useful part. Rust steps a small
-//! 100 Hz plant (actuator lag, CFD-aero lookup, baro/IMU frames) and calls
-//! `slx_guidance_tick` in-process each tick. There is no Verilator RTL, C++
-//! bridge or `/dev/shm` transport: the C core is linked directly through the
-//! SDK's gcc-built archive.
+//! Closed-loop simulation around the C guidance core: 100 Hz plant with
+//! actuator lag, aero lookup and baro/IMU frames.
 
 use crate::ffi::{self, Imu, Snapshot};
 use crate::Profile;

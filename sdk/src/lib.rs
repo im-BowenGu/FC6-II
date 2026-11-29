@@ -1,10 +1,4 @@
-//! FC6-II rocket profile SDK.
-//!
-//! Creation and verification live in the same tool. `create` turns an STL mesh
-//! plus a movable-surface description into a full profile and drives the
-//! simulator's CFD sweep; `validate`, `predict` and `solve` tune the compact
-//! text data; `simulate` closes the loop around the real C guidance core.
-//! No STLs are versioned, no raw upstream C is edited, no external crates.
+//! FC6-II rocket profile SDK: create, validate and simulate flight profiles.
 
 pub mod create;
 pub mod ffi;
@@ -235,15 +229,7 @@ pub struct Prediction {
     pub fin_deg: f64,
 }
 
-/// Reduced-order 100 Hz flight with the real C aerodynamic model behind FFI.
-/// `fin_deg` is the pitch-modal deflection held during boost; the solver
-/// varies it to hit the profile's target apogee.
-///
-/// # Safety
-///
-/// Links against the gcc-built `libslx_c` static archive produced by the SDK
-/// Makefile. The FFI calls are thread-safe because they only read constants
-/// and write caller-owned buffers.
+/// Reduced-order 100 Hz flight at a fixed fin deflection.
 pub fn predict(profile: &Profile, _aero: &AeroTable, fin_deg: f64) -> Prediction {
     let dt: f64 = 1.0 / profile.loop_hz as f64;
     let mut t: f64 = 0.0;

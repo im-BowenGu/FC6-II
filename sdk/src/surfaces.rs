@@ -1,10 +1,4 @@
-//! Movable-surface description used when creating a profile.
-//!
-//! A surface group names its kind (fin or canard), how many identical copies
-//! are fitted, where the first hinge is attached in mesh coordinates, its hinge
-//! axis and its deflection range. The SDK turns that into CFD fin states and
-//! writes the same metadata into the generated simulator config, so a sweep
-//! moves the parts the user actually described.
+//! Movable-surface schema for CFD sweeps.
 
 use crate::json::{self, Json};
 use crate::stl;

@@ -137,6 +137,12 @@
 #define AO_SPI_SPEED_250kHz             ao_spi_speed(AO_SDCARD_SPI_BUS, 250000U)
 #define AO_SPI_SPEED_FAST               ao_spi_speed(AO_SDCARD_SPI_BUS, 20000000U)
 #define STM_PUPDR_PULL_UP               0
+/* The shim below discards its arguments, but ao_sdcard.c still names them;
+ * define the real SPI1 pins so the F103 target compiles. */
+#define AO_SDCARD_SPI_PORT             (&stm_gpioa)
+#define AO_SDCARD_SPI_SCK_PIN          5
+#define AO_SDCARD_SPI_MISO_PIN         6
+#define AO_SDCARD_SPI_MOSI_PIN         7
 #define stm_pupdr_set(port, pin, mode)  do { (void) (port); (void) (pin); (void) (mode); } while (0)
 
 /* PA1 battery divider (1:2) through ADC1 IN1. */

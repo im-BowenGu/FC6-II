@@ -1,7 +1,3 @@
-# GNU Make pipeline for the profile SDK. FHS paths only; no Nix-specific flags
-# here. C is compiled with gcc (never clang); new code is Rust linked to that C
-# through FFI. LLVM comes from the toolchain used to run cargo.
-
 CC ?= gcc
 AR ?= ar
 CARGO ?= cargo
@@ -23,8 +19,6 @@ SIM_OUT ?= build/simulate.csv
 EVENTS ?= build/simulate.events.jsonl
 SIM_ARGS ?=
 
-# Profile creation inputs. CREATE_FLAGS may carry --no-cfd, --force, --target,
-# --tolerance and other CLI switches that have no Make variable below.
 CREATE_NAME ?=
 STL ?=
 ORK ?=
@@ -76,16 +70,9 @@ predict: $(BIN) | build
 solve: $(BIN) | build
 	$(BIN) solve $(PROFILE) $(AERO) --out $(OUT)
 
-# Closed-loop run of the real C core. Telemetry uses the flight CSV schema;
-# the JSONL file records every guidance state change and flight milestone.
 simulate: $(BIN) | build
 	$(BIN) simulate $(PROFILE) $(AERO) --out $(SIM_OUT) --events $(EVENTS) $(SIM_ARGS)
 
-# Full profile creation: STL + movable surfaces -> avionics text profile and
-# simulator CFD config, then `make cfd-record` and import of the fitted lookup.
-# The CLI treats its working directory as the FC6-II root (profiles go in
-# rockets/<name>, the sibling simulator is the default), so run it from there.
-# ORK/STL/SURFACES/SIMULATOR are interpreted relative to that root too.
 create: $(BIN)
 	@test -n "$(CREATE_NAME)" || { echo "set CREATE_NAME=<name>"; exit 2; }
 	cd .. && $(abspath $(BIN)) create $(CREATE_NAME) \
